@@ -86,27 +86,22 @@ impl<C: Communicator> TopologyAwareComm<C> {
 impl<C: Communicator> TopologyAwareCommunicator for TopologyAwareComm<C> {
     fn nearest_neighbor_exchange(&self, data: Vec<u8>, axis: usize) -> Vec<Vec<u8>> {
         let coords = self.rank_coords();
-        let positive = coords.neighbor(&self.topology.dims, axis, true);
-        let negative = coords.neighbor(&self.topology.dims, axis, false);
-        let pos_rank = self.topology.node_rank(&positive);
-        let neg_rank = self.topology.node_rank(&negative);
-
         let mut results = Vec::new();
-        if self.inner.send(data.clone(), pos_rank).is_ok() {
-            match self.inner.recv(pos_rank) {
-                Ok(recv) => results.push(recv),
-                Err(_) => results.push(data.clone()),
+        for positive in [true, false] {
+            let neighbor = coords.neighbor(&self.topology.dims, axis, positive);
+            let Some(neighbor) = neighbor else {
+                results.push(data.clone());
+                continue;
+            };
+            let rank = self.topology.node_rank(&neighbor);
+            if self.inner.send(data.clone(), rank).is_ok() {
+                match self.inner.recv(rank) {
+                    Ok(recv) => results.push(recv),
+                    Err(_) => results.push(data.clone()),
+                }
+            } else {
+                results.push(data.clone());
             }
-        } else {
-            results.push(data.clone());
-        }
-        if self.inner.send(data.clone(), neg_rank).is_ok() {
-            match self.inner.recv(neg_rank) {
-                Ok(recv) => results.push(recv),
-                Err(_) => results.push(data.clone()),
-            }
-        } else {
-            results.push(data.clone());
         }
         results
     }

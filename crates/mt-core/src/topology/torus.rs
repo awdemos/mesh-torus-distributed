@@ -54,38 +54,53 @@ impl TorusCoordinates {
         let mut result = Vec::new();
         let axes = if self.z.is_some() { 3 } else { 2 };
         for axis in 0..axes {
-            result.push((self.neighbor(dims, axis, true), axis));
-            result.push((self.neighbor(dims, axis, false), axis));
+            if let Some(c) = self.neighbor(dims, axis, true) {
+                result.push((c, axis));
+            }
+            if let Some(c) = self.neighbor(dims, axis, false) {
+                result.push((c, axis));
+            }
         }
         result
     }
 
-    pub fn neighbor(&self, dims: &TorusDimensions, axis: usize, positive: bool) -> TorusCoordinates {
+    /// Neighbor along `axis` in the given direction.
+    ///
+    /// Returns `None` when `axis` is out of range (>= axis_count) or when the
+    /// corresponding dimension is degenerate (size 0), instead of panicking.
+    pub fn neighbor(&self, dims: &TorusDimensions, axis: usize, positive: bool) -> Option<TorusCoordinates> {
         match axis {
             0 => {
-                let x = wrap_neighbor(self.x, dims.width, positive);
-                TorusCoordinates { x, y: self.y, z: self.z }
+                let x = wrap_neighbor(self.x, dims.width, positive)?;
+                Some(TorusCoordinates { x, y: self.y, z: self.z })
             }
             1 => {
-                let y = wrap_neighbor(self.y, dims.height, positive);
-                TorusCoordinates { x: self.x, y, z: self.z }
+                let y = wrap_neighbor(self.y, dims.height, positive)?;
+                Some(TorusCoordinates { x: self.x, y, z: self.z })
             }
             2 => {
                 let depth = dims.depth.unwrap_or(1);
                 let z_val = self.z.unwrap_or(0);
-                let z = wrap_neighbor(z_val, depth, positive);
-                TorusCoordinates { x: self.x, y: self.y, z: Some(z) }
+                let z = wrap_neighbor(z_val, depth, positive)?;
+                Some(TorusCoordinates { x: self.x, y: self.y, z: Some(z) })
             }
-            _ => panic!("axis out of range: {}", axis),
+            _ => None,
         }
     }
 }
 
-fn wrap_neighbor(current: usize, size: usize, positive: bool) -> usize {
+/// Wrap `current` around a dimension of size `size`.
+///
+/// Returns `None` for a degenerate (zero-sized) dimension instead of
+/// dividing by zero.
+fn wrap_neighbor(current: usize, size: usize, positive: bool) -> Option<usize> {
+    if size == 0 {
+        return None;
+    }
     if positive {
-        (current + 1) % size
+        Some((current + 1) % size)
     } else {
-        (current + size - 1) % size
+        Some((current + size - 1) % size)
     }
 }
 
@@ -98,11 +113,35 @@ pub struct TorusDimensions {
 
 impl TorusDimensions {
     pub fn new_2d(width: usize, height: usize) -> Self {
+        if width == 0 || height == 0 {
+            panic!("TorusDimensions::new_2d: width and height must be > 0 (got {width}x{height})");
+        }
         Self { width, height, depth: None }
     }
 
     pub fn new_3d(width: usize, height: usize, depth: usize) -> Self {
+        if width == 0 || height == 0 || depth == 0 {
+            panic!(
+                "TorusDimensions::new_3d: width, height, and depth must be > 0 (got {width}x{height}x{depth})"
+            );
+        }
         Self { width, height, depth: Some(depth) }
+    }
+
+    /// Validate that every dimension is non-zero.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.width == 0 {
+            return Err("width must be > 0".into());
+        }
+        if self.height == 0 {
+            return Err("height must be > 0".into());
+        }
+        if let Some(d) = self.depth {
+            if d == 0 {
+                return Err("depth must be > 0".into());
+            }
+        }
+        Ok(())
     }
 
     pub fn total_nodes(&self) -> usize {
@@ -185,10 +224,10 @@ mod tests {
     fn test_2d_neighbors_wrap() {
         let dims = TorusDimensions::new_2d(3, 3);
         let c = TorusCoordinates::new_2d(0, 0);
-        let right = c.neighbor(&dims, 0, true);
-        let left = c.neighbor(&dims, 0, false);
-        let down = c.neighbor(&dims, 1, true);
-        let up = c.neighbor(&dims, 1, false);
+        let right = c.neighbor(&dims, 0, true).unwrap();
+        let left = c.neighbor(&dims, 0, false).unwrap();
+        let down = c.neighbor(&dims, 1, true).unwrap();
+        let up = c.neighbor(&dims, 1, false).unwrap();
         assert_eq!(right, TorusCoordinates::new_2d(1, 0));
         assert_eq!(left, TorusCoordinates::new_2d(2, 0));
         assert_eq!(down, TorusCoordinates::new_2d(0, 1));
@@ -215,21 +254,53 @@ mod tests {
         let dims = TorusDimensions::new_3d(3, 3, 3);
         let c = TorusCoordinates::new_3d(0, 0, 0);
         assert_eq!(
-            c.neighbor(&dims, 0, false),
+            c.neighbor(&dims, 0, false).unwrap(),
             TorusCoordinates::new_3d(2, 0, 0)
         );
         assert_eq!(
-            c.neighbor(&dims, 1, false),
+            c.neighbor(&dims, 1, false).unwrap(),
             TorusCoordinates::new_3d(0, 2, 0)
         );
         assert_eq!(
-            c.neighbor(&dims, 2, false),
+            c.neighbor(&dims, 2, false).unwrap(),
             TorusCoordinates::new_3d(0, 0, 2)
         );
         assert_eq!(
-            c.neighbor(&dims, 2, true),
+            c.neighbor(&dims, 2, true).unwrap(),
             TorusCoordinates::new_3d(0, 0, 1)
         );
+    }
+
+    #[rstest]
+    fn test_neighbor_out_of_range_axis_returns_none() {
+        let dims = TorusDimensions::new_2d(3, 3);
+        let c = TorusCoordinates::new_2d(0, 0);
+        // axis 2 is valid on a 2D torus (z defaults to 0/1); only axis >= 3 is out of range
+        assert!(c.neighbor(&dims, 3, true).is_none());
+        assert!(c.neighbor(&dims, 7, false).is_none());
+    }
+
+    #[rstest]
+    fn test_zero_dimension_does_not_panic() {
+        // A degenerate dimension must not divide by zero.
+        let dims = TorusDimensions { width: 0, height: 3, depth: None };
+        let c = TorusCoordinates::new_2d(0, 0);
+        assert!(c.neighbor(&dims, 0, true).is_none());
+        assert!(c.neighbor(&dims, 1, true).is_some());
+        assert!(dims.validate().is_err());
+        assert!(TorusDimensions::new_2d(4, 3).validate().is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "must be > 0")]
+    fn test_new_2d_rejects_zero_dimension() {
+        let _ = TorusDimensions::new_2d(0, 3);
+    }
+
+    #[test]
+    #[should_panic(expected = "must be > 0")]
+    fn test_new_3d_rejects_zero_depth() {
+        let _ = TorusDimensions::new_3d(3, 3, 0);
     }
 
     #[rstest]
