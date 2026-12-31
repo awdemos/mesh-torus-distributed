@@ -1,5 +1,7 @@
 # Mesh-Torus Hybrid Distributed Training
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/awdemos)
+
 A Rust workspace for distributed deep learning that combines an intra-node full-mesh network with inter-node torus routing, built on top of the [Burn](https://github.com/tracel-ai/burn) deep learning framework. It is early-stage (version 0.1.0) and ships one example, a small GPT model that runs single-process against a mock communicator.
 
 ## What it does
